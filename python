@@ -1,0 +1,207 @@
+import pygame
+import sys
+import os
+
+# ----------------------------
+# CONFIGURATION
+# ----------------------------
+SCREEN_SIZE = 800
+BOARD_SIZE = 8
+SQ_SIZE = SCREEN_SIZE // BOARD_SIZE
+FPS = 60
+
+# Paths (adjust if needed)
+BG_IMAGE_PATH = "magnus.jpg"        # Your Magnus Carlsen background
+PIECE_DIR = "pieces/"               # Folder with piece images: e.g., wP.png, bK.png, etc.
+
+# Colors
+LIGHT_SQ = (240, 217, 181)
+DARK_SQ = (181, 136, 99)
+HIGHLIGHT = (255, 255, 0, 150)      # Semi-transparent highlight
+
+# Initialize
+pygame.init()
+screen = pygame.display.set_mode((SCREEN_SIZE, SCREEN_SIZE))
+pygame.display.set_caption("Chess with Magnus Carlsen • 2-Player Mode")
+clock = pygame.time.Clock()
+
+# Load background
+try:
+    bg = pygame.image.load(BG_IMAGE_PATH)
+    bg = pygame.transform.scale(bg, (SCREEN_SIZE, SCREEN_SIZE))
+except pygame.error:
+    print(f"Warning: Could not load background '{BG_IMAGE_PATH}'. Using solid color.")
+    bg = None
+
+# Load pieces
+def load_piece_images():
+    pieces = {}
+    colors = ['w', 'b']
+    types = ['P', 'R', 'N', 'B', 'Q', 'K']
+    for color in colors:
+        for piece_type in types:
+            name = color + piece_type
+            path = os.path.join(PIECE_DIR, f"{name}.png")
+            try:
+                img = pygame.image.load(path)
+                pieces[name] = pygame.transform.scale(img, (SQ_SIZE, SQ_SIZE))
+            except pygame.error:
+                print(f"Missing piece image: {path}")
+                pieces[name] = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
+                # Optional: Draw a placeholder
+                col = (255, 255, 255) if color == 'w' else (0, 0, 0)
+                pygame.draw.circle(pieces[name], col, (SQ_SIZE//2, SQ_SIZE//2), SQ_SIZE//3)
+    return pieces
+
+piece_images = load_piece_images()
+
+# Initial board setup (FEN-like representation)
+def create_initial_board():
+    return [
+        ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
+        ['bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP', 'bP'],
+        [None]*8,
+        [None]*8,
+        [None]*8,
+        [None]*8,
+        ['wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP', 'wP'],
+        ['wR', 'wN', 'wW', 'wQ', 'wK', 'wB', 'wN', 'wR'],
+    ]
+
+# Fix typo above: 'wW' → 'wB'
+board = create_initial_board()
+board[7][2] = 'wB'
+board[7][5] = 'wB'
+
+# Game state
+selected = None        # (row, col) of selected piece
+valid_moves = []       # List of (row, col) valid destinations
+turn = 'w'             # 'w' or 'b'
+level = 1              # Placeholder for advancing levels
+
+def get_piece_color(piece):
+    return piece[0] if piece else None
+
+def in_bounds(r, c):
+    return 0 <= r < 8 and 0 <= c < 8
+
+def draw_board():
+    if bg:
+        screen.blit(bg, (0, 0))
+    else:
+        screen.fill((50, 50, 50))
+
+    # Draw squares
+    for r in range(8):
+        for c in range(8):
+            color = LIGHT_SQ if (r + c) % 2 == 0 else DARK_SQ
+            rect = pygame.Rect(c * SQ_SIZE, r * SQ_SIZE, SQ_SIZE, SQ_SIZE)
+            pygame.draw.rect(screen, color, rect)
+
+            # Highlight selected square
+            if selected and selected == (r, c):
+                s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
+                s.fill(HIGHLIGHT)
+                screen.blit(s, (c * SQ_SIZE, r * SQ_SIZE))
+
+            # Highlight valid moves
+            if (r, c) in valid_moves:
+                pygame.draw.circle(screen, (0, 255, 0, 100),
+                                   (c * SQ_SIZE + SQ_SIZE // 2, r * SQ_SIZE + SQ_SIZE // 2),
+                                   SQ_SIZE // 6)
+
+            # Draw piece
+            piece = board[r][c]
+            if piece:
+                screen.blit(piece_images[piece], (c * SQ_SIZE, r * SQ_SIZE))
+
+def get_simple_moves(r, c, piece):
+    # Very basic move generator (not full chess rules!)
+    moves = []
+    color = piece[0]
+    ptype = piece[1]
+
+    # Pawn
+    if ptype == 'P':
+        direction = -1 if color == 'w' else 1
+        # Move forward
+        if in_bounds(r + direction, c) and board[r + direction][c] is None:
+            moves.append((r + direction, c))
+            # Double move from start
+            if (color == 'w' and r == 6) or (color == 'b' and r == 1):
+                if board[r + 2 * direction][c] is None:
+                    moves.append((r + 2 * direction, c))
+        # Captures
+        for dc in [-1, 1]:
+            nr, nc = r + direction, c + dc
+            if in_bounds(nr, nc) and board[nr][nc] and get_piece_color(board[nr][nc]) != color:
+                moves.append((nr, nc))
+
+    # King (simple)
+    elif ptype == 'K':
+        for dr in [-1, 0, 1]:
+            for dc in [-1, 0, 1]:
+                if dr == 0 and dc == 0:
+                    continue
+                nr, nc = r + dr, c + dc
+                if in_bounds(nr, nc) and (board[nr][nc] is None or get_piece_color(board[nr][nc]) != color):
+                    moves.append((nr, nc))
+
+    # For demo: allow all pieces to move like king (simplified)
+    else:
+        for dr in [-1, 0, 1]:
+            for dc in [-1, 0, 1]:
+                if dr == 0 and dc == 0:
+                    continue
+                nr, nc = r + dr, c + dc
+                if in_bounds(nr, nc) and (board[nr][nc] is None or get_piece_color(board[nr][nc]) != color):
+                    moves.append((nr, nc))
+
+    return moves
+
+# ----------------------------
+# MAIN LOOP
+# ----------------------------
+running = True
+while running:
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            x, y = pygame.mouse.get_pos()
+            col = x // SQ_SIZE
+            row = y // SQ_SIZE
+
+            if not selected:
+                # Select a piece
+                piece = board[row][col]
+                if piece and get_piece_color(piece) == turn:
+                    selected = (row, col)
+                    valid_moves = get_simple_moves(row, col, piece)
+            else:
+                # Move or re-select
+                if (row, col) in valid_moves:
+                    # Move piece
+                    sr, sc = selected
+                    board[row][col] = board[sr][sc]
+                    board[sr][sc] = None
+                    turn = 'b' if turn == 'w' else 'w'
+                    selected = None
+                    valid_moves = []
+                else:
+                    # Try selecting another piece
+                    piece = board[row][col]
+                    if piece and get_piece_color(piece) == turn:
+                        selected = (row, col)
+                        valid_moves = get_simple_moves(row, col, piece)
+                    else:
+                        selected = None
+                        valid_moves = []
+
+    draw_board()
+    pygame.display.flip()
+    clock.tick(FPS)
+
+pygame.quit()
+sys.exit()
